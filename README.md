@@ -15,6 +15,7 @@ composer require generoi/gds-security-hardening
 | Module | Control |
 |---|---|
 | `XmlRpc` | Exits on `XMLRPC_REQUEST` before anything registers; filters `xmlrpc_enabled` off; removes the RSD link and `X-Pingback` |
+| `Trackbacks` | Closes trackbacks and pingbacks on every post, whatever its own `ping_status` says |
 | `Rest` | Disables JSONP; refuses a read overridden into a write; removes REST discovery output |
 | `ApplicationPasswords` | Closes the remote authorization flow; keeps passwords to `manage_options` |
 | `Headers` | HSTS (no `preload`, no `includeSubDomains`), nosniff, X-Frame-Options, Referrer-Policy on frontend, admin, login **and REST** |
