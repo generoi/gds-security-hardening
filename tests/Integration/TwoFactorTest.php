@@ -220,6 +220,39 @@ class TwoFactorTest extends WP_UnitTestCase
         $this->assertFalse(apply_filters('woocommerce_prevent_admin_access', false));
     }
 
+    /**
+     * Core asks whether a post's author can still read it before it sends them a
+     * comment notification (wp_notify_postauthor()), during the commenter's
+     * request. For an anonymous commenter nobody is logged in, and stripping
+     * there denied every meta capability to every user: authors stopped getting
+     * their comment notifications.
+     */
+    public function test_a_logged_out_request_leaves_other_users_capabilities_alone(): void
+    {
+        $author = self::factory()->user->create(['role' => 'administrator']);
+        $post = self::factory()->post->create(['post_author' => $author, 'post_status' => 'publish']);
+        wp_set_current_user(0);
+
+        $this->assertTrue(user_can($author, 'read_post', $post));
+        $this->assertTrue(user_can($author, 'edit_post', $post));
+        $this->assertTrue(user_can($author, 'manage_options'));
+    }
+
+    /**
+     * Enrolment is the logged-in user's; it says nothing about the user being
+     * checked. An unenrolled administrator's own session is restricted, not
+     * every other account's capabilities during their request.
+     */
+    public function test_an_unenrolled_user_does_not_restrict_other_users(): void
+    {
+        $other = self::factory()->user->create(['role' => 'administrator']);
+        $post = self::factory()->post->create(['post_author' => $other, 'post_status' => 'publish']);
+
+        $this->assertFalse(current_user_can('edit_posts'));
+        $this->assertTrue(user_can($other, 'edit_posts'));
+        $this->assertTrue(user_can($other, 'read_post', $post));
+    }
+
     public function test_it_does_not_resolve_the_current_user_mid_resolution(): void
     {
         $previous = $GLOBALS['current_user'] ?? null;
