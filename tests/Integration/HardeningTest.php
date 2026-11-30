@@ -20,6 +20,17 @@ class HardeningTest extends WP_UnitTestCase
         $this->assertFalse(apply_filters('xmlrpc_enabled', true));
     }
 
+    /**
+     * Old and imported posts keep ping_status=open after the site default is
+     * closed, and wp-trackback.php checks nothing else.
+     */
+    public function test_trackbacks_are_closed_on_a_post_that_says_open(): void
+    {
+        $postId = self::factory()->post->create(['ping_status' => 'open', 'comment_status' => 'closed']);
+
+        $this->assertFalse(pings_open($postId));
+    }
+
     public function test_the_generator_tag_is_empty(): void
     {
         $this->assertSame('', apply_filters('the_generator', '<meta name="generator" content="WordPress 7.0" />'));

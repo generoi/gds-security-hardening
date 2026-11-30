@@ -12,6 +12,7 @@ use GeneroWP\SecurityHardening\Modules\Headers;
 use GeneroWP\SecurityHardening\Modules\Passwords;
 use GeneroWP\SecurityHardening\Modules\Rest;
 use GeneroWP\SecurityHardening\Modules\Roles;
+use GeneroWP\SecurityHardening\Modules\Trackbacks;
 use GeneroWP\SecurityHardening\Modules\Uploads;
 use GeneroWP\SecurityHardening\Modules\UserEnumeration;
 use GeneroWP\SecurityHardening\Modules\Version;
@@ -33,6 +34,7 @@ class Plugin
      */
     public const MODULES = [
         XmlRpc::class,
+        Trackbacks::class,
         Rest::class,
         ApplicationPasswords::class,
         Headers::class,
