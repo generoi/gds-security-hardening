@@ -4,6 +4,7 @@ namespace GeneroWP\SecurityHardening\Modules;
 
 use GeneroWP\SecurityHardening\Module;
 use Two_Factor_Core;
+use WP_User;
 
 /**
  * Require two-factor authentication to use the admin.
@@ -184,6 +185,28 @@ class TwoFactor implements Module
     }
 
     /**
+     * Whether a capability check is about the logged-in user, the only one
+     * whose session this module restricts.
+     *
+     * Enrolment is the current user's (isEnrolled()), so it says nothing about
+     * anyone else. Checking another user's capabilities — core asking whether a
+     * post's author can still read it before sending them a comment
+     * notification — must get that user's real answer. During a logged-out
+     * request (an anonymous comment, a cron run, WP-CLI) isEnrolled() is false,
+     * and stripping there denied every meta capability to every user: post
+     * authors stopped getting comment notifications.
+     *
+     * Read from the global, not get_current_user_id(): this runs inside the
+     * capability pipeline, where resolving the user re-enters it.
+     */
+    protected function isCurrentUser(int $userId): bool
+    {
+        $current = $GLOBALS['current_user'] ?? null;
+
+        return $userId !== 0 && $current instanceof WP_User && $userId === (int) $current->ID;
+    }
+
+    /**
      * @param  array<string, bool>  $allcaps
      * @param  string[]  $caps
      * @param  array<int, mixed>  $args
@@ -191,7 +214,7 @@ class TwoFactor implements Module
      */
     public function stripCapabilities(array $allcaps, array $caps, array $args, mixed $user): array
     {
-        if ($this->isEnrolled()) {
+        if (! $this->isCurrentUser((int) ($user->ID ?? 0)) || $this->isEnrolled()) {
             return $allcaps;
         }
 
@@ -205,7 +228,7 @@ class TwoFactor implements Module
      */
     public function stripMetaCapabilities(array $caps, string $cap, int $userId, array $args): array
     {
-        if ($this->isEnrolled() || $cap === self::ALLOWED_CAPABILITY) {
+        if (! $this->isCurrentUser($userId) || $this->isEnrolled() || $cap === self::ALLOWED_CAPABILITY) {
             return $caps;
         }
 
