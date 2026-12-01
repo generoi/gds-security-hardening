@@ -1,0 +1,22 @@
+# Keep node_modules flat, as npm laid it out, so every dependency resolves to
+# the same copy it did before. Hoisted still installs from the shared store,
+# so the disk saving is unaffected.
+nodeLinker: hoisted
+
+# Wait a week before installing a newly published version. pnpm's setting is
+# in MINUTES: 7 days = 10080 minutes.
+minimumReleaseAge: 10080
+
+# Keep every dependency edge where package-lock.json had it: `pnpm import`
+# floated these `latest` ranges of lighthouse's trace engine to newer versions.
+overrides:
+  "@paulirish/trace_engine>legacy-javascript": 0.0.1
+  "@paulirish/trace_engine>third-party-web": 0.27.0
+
+# pnpm 11 runs a dependency's install script only when it is named here (npm
+# ran them all), and an unanswered one fails the install.
+# - fs-ext-extra-prebuilt (through @wordpress/env's PHP runtime) ships prebuilt
+#   binaries for every platform and Node version we use; its script only falls
+#   back to node-gyp when none loads.
+allowBuilds:
+  fs-ext-extra-prebuilt: false

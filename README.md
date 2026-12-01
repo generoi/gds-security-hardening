@@ -215,10 +215,10 @@ the test environment because it registers four `rest_pre_dispatch` callbacks.
 
 ```bash
 composer install
-npm install
-npx wp-env start
-npm run test:php    # phpunit against a real WordPress
-npm run test:e2e    # playwright against the running site
+pnpm install
+pnpm exec wp-env start
+pnpm run test:php    # phpunit against a real WordPress
+pnpm run test:e2e    # playwright against the running site
 ```
 
 The test environment installs the plugins the controls actually have to work
