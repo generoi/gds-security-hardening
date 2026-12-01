@@ -1,3 +1,8 @@
+# Keep node_modules flat, as npm laid it out, so every dependency resolves to
+# the same copy it did before. Hoisted still installs from the shared store,
+# so the disk saving is unaffected.
+nodeLinker: hoisted
+
 # Wait a week before installing a newly published version. pnpm's setting is
 # in MINUTES: 7 days = 10080 minutes.
 minimumReleaseAge: 10080
