@@ -49,7 +49,7 @@ class AuthorArchives implements Module
      */
     public function notFound(array $queryVars): array
     {
-        if (is_admin() || isset($queryVars['rest_route'])) {
+        if (is_admin() || ! empty($queryVars['rest_route'])) {
             return $queryVars;
         }
 

@@ -33,11 +33,19 @@ class TwoFactorTest extends WP_UnitTestCase
     public function tear_down(): void
     {
         remove_all_filters(TwoFactor::FILTER_REQUIRED);
-        remove_filter('user_has_cap', [$this->module, 'stripCapabilities'], 0);
-        remove_filter('map_meta_cap', [$this->module, 'stripMetaCapabilities'], 0);
+        remove_filter('user_has_cap', [$this->module, 'stripCapabilities'], PHP_INT_MAX);
+        remove_filter('map_meta_cap', [$this->module, 'stripMetaCapabilities'], PHP_INT_MAX);
         remove_filter('woocommerce_prevent_admin_access', [$this->module, 'letEnrolmentPastWooCommerce']);
         remove_action('admin_init', [$this->module, 'redirectToEnrolment']);
         remove_action('admin_page_access_denied', [$this->module, 'redirectToEnrolment']);
+        remove_action('admin_notices', [$this->module, 'explainTheRestriction']);
+        remove_action('added_user_meta', [$this->module, 'invalidateEnrollmentCacheOnMeta']);
+        remove_action('updated_user_meta', [$this->module, 'invalidateEnrollmentCacheOnMeta']);
+        remove_action('deleted_user_meta', [$this->module, 'invalidateEnrollmentCacheOnMeta']);
+        remove_action('set_user_role', [$this->module, 'invalidateEnrollmentCache']);
+        remove_action('add_user_role', [$this->module, 'invalidateEnrollmentCache']);
+        remove_action('remove_user_role', [$this->module, 'invalidateEnrollmentCache']);
+        remove_action('clean_user_cache', [$this->module, 'invalidateEnrollmentCache']);
 
         parent::tear_down();
     }
@@ -263,5 +271,79 @@ class TwoFactorTest extends WP_UnitTestCase
         $GLOBALS['current_user'] = $previous;
 
         $this->assertTrue($enrolled);
+    }
+
+    public function test_priority_10_plugin_callbacks_cannot_regrant_capabilities(): void
+    {
+        $regrantCap = fn (array $allcaps): array => [...$allcaps, 'manage_options' => true];
+        $rewriteMeta = fn (array $caps, string $cap): array => $cap === 'manage_options' ? ['read'] : $caps;
+
+        add_filter('user_has_cap', $regrantCap, 10);
+        add_filter('map_meta_cap', $rewriteMeta, 10, 2);
+
+        try {
+            $this->assertFalse(current_user_can('manage_options'));
+        } finally {
+            remove_filter('user_has_cap', $regrantCap, 10);
+            remove_filter('map_meta_cap', $rewriteMeta, 10);
+        }
+    }
+
+    public function test_logged_out_requests_do_not_bypass_woocommerces_admin_gate(): void
+    {
+        wp_set_current_user(0);
+
+        $this->assertTrue(apply_filters('woocommerce_prevent_admin_access', true));
+        $this->assertFalse(apply_filters('woocommerce_prevent_admin_access', false));
+    }
+
+    public function test_is_enrolled_is_memoized_and_invalidates_on_meta_and_role_changes(): void
+    {
+        $this->module->invalidateEnrollmentCache();
+
+        $providerLookups = 0;
+        $countLookups = function (mixed $providers) use (&$providerLookups): mixed {
+            $providerLookups++;
+
+            return $providers;
+        };
+        add_filter('two_factor_enabled_providers_for_user', $countLookups);
+        add_filter(
+            TwoFactor::FILTER_REQUIRED,
+            fn (bool $required, \WP_User $user): bool => $required && in_array('administrator', $user->roles, true),
+            10,
+            2,
+        );
+
+        try {
+            $this->assertFalse(current_user_can('manage_options'));
+            $afterFirst = $providerLookups;
+            $this->assertGreaterThan(0, $afterFirst);
+
+            $this->assertFalse(current_user_can('edit_posts'));
+            $this->assertFalse(current_user_can('edit_users'));
+            $this->assertSame($afterFirst, $providerLookups);
+
+            $this->enrol($this->user);
+
+            $this->assertTrue(current_user_can('manage_options'));
+            $afterEnrol = $providerLookups;
+            $this->assertGreaterThan($afterFirst, $afterEnrol);
+
+            $this->assertTrue(current_user_can('edit_posts'));
+            $this->assertSame($afterEnrol, $providerLookups);
+
+            delete_user_meta($this->user, '_two_factor_enabled_providers');
+
+            $this->assertFalse(current_user_can('manage_options'));
+            $afterUnenrol = $providerLookups;
+            $this->assertGreaterThan($afterEnrol, $afterUnenrol);
+
+            wp_get_current_user()->set_role('editor');
+
+            $this->assertTrue(current_user_can('edit_posts'));
+        } finally {
+            remove_filter('two_factor_enabled_providers_for_user', $countLookups);
+        }
     }
 }

@@ -2,6 +2,8 @@
 
 namespace GeneroWP\SecurityHardening\Tests\Integration;
 
+use GeneroWP\SecurityHardening\Modules\Rest;
+use WP_Error;
 use WP_REST_Request;
 use WP_UnitTestCase;
 
@@ -17,7 +19,11 @@ class RestTest extends WP_UnitTestCase
 
     protected function dispatch(string $route = '/wp/v2/types')
     {
-        return rest_get_server()->dispatch(new WP_REST_Request('GET', $route));
+        $request = new WP_REST_Request('GET', $route);
+        $request->set_query_params(wp_unslash($_GET));
+        $request->set_headers(rest_get_server()->get_headers(wp_unslash($_SERVER)));
+
+        return rest_get_server()->dispatch($request);
     }
 
     public function test_jsonp_is_disabled(): void
@@ -83,5 +89,33 @@ class RestTest extends WP_UnitTestCase
         remove_filter('rest_pre_dispatch', $clobber, 99999);
 
         $this->assertSame(400, $status);
+    }
+
+    public function test_an_options_request_overridden_into_a_write_is_refused(): void
+    {
+        $_SERVER['REQUEST_METHOD'] = 'OPTIONS';
+        $_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'] = 'DELETE';
+
+        $this->assertSame(400, $this->dispatch()->get_status());
+    }
+
+    public function test_an_existing_wp_error_is_preserved(): void
+    {
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $request = new WP_REST_Request('GET', '/wp/v2/types');
+        $request->set_query_params(['_method' => 'POST']);
+        $existing = new WP_Error('prior_error', 'Already failed', ['status' => 403]);
+
+        $this->assertSame($existing, (new Rest)->rejectMethodOverride($existing, rest_get_server(), $request));
+    }
+
+    public function test_internal_rest_do_request_is_not_broken_by_outer_get_method_param(): void
+    {
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_GET['_method'] = 'POST';
+
+        $response = rest_do_request(new WP_REST_Request('GET', '/wp/v2/types'));
+
+        $this->assertSame(200, $response->get_status());
     }
 }

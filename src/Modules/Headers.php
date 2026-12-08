@@ -77,9 +77,9 @@ class Headers implements Module
         add_action('admin_init', [$this, 'sendPrivileged'], 11);
         add_action('login_init', [$this, 'sendPrivileged'], 11);
 
-        // The last hook before a REST response is written, and it runs for every
-        // route including the ones a site keeps public.
-        add_filter('rest_pre_serve_request', [$this, 'sendForRest']);
+        // Priority 0: before core's _oembed_rest_pre_serve_request() at 10,
+        // which outputs XML and returns true before later priorities run.
+        add_filter('rest_pre_serve_request', [$this, 'sendForRest'], 0);
     }
 
     /**

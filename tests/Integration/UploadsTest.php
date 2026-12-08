@@ -85,4 +85,29 @@ class UploadsTest extends WP_UnitTestCase
 
         $this->assertArrayNotHasKey('svg', $mimes);
     }
+
+    public function test_additional_macro_office_and_dfxp_formats_are_gated(): void
+    {
+        $mimes = $this->allowedFor(self::factory()->user->create(['role' => 'author']));
+
+        foreach (['xlsb', 'ppam', 'sldm', 'dfxp'] as $extension) {
+            $this->assertArrayNotHasKey($extension, $mimes);
+        }
+    }
+
+    public function test_uppercase_and_mixed_keys_strip_only_risky_extensions(): void
+    {
+        $author = self::factory()->user->create(['role' => 'author']);
+
+        $mimes = (new Uploads)->restrict([
+            'PDF' => 'application/pdf',
+            'jpg|SVG|jpeg' => 'image/jpeg',
+            'PNG' => 'image/png',
+        ], $author);
+
+        $this->assertArrayNotHasKey('PDF', $mimes);
+        $this->assertArrayNotHasKey('jpg|SVG|jpeg', $mimes);
+        $this->assertSame('image/jpeg', $mimes['jpg|jpeg']);
+        $this->assertSame('image/png', $mimes['PNG']);
+    }
 }

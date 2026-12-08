@@ -28,8 +28,8 @@ class Uploads implements Module
         // Markup served from our own origin. Where these are allowed at all it is
         // safe-svg that allows them and it sanitises on upload, so this is a
         // second line behind that sanitiser — SVG sanitiser bypasses are a live
-        // class.
-        'svg', 'svgz',
+        // class. dfxp is Timed Text XML served as application/ttaf+xml.
+        'svg', 'svgz', 'dfxp',
         // Decoded by ImageMagick's own coders. The same shape as the PDF case one
         // step down: Ghostscript is worse because it interprets a language rather
         // than a container, but libheif and the TIFF coder have each produced
@@ -40,7 +40,7 @@ class Uploads implements Module
         // Executable content.
         'class',
         // Macro-enabled Office: malware distribution under our own domain.
-        'docm', 'dotm', 'xlsm', 'xltm', 'xlam', 'pptm', 'ppsm', 'potm',
+        'docm', 'dotm', 'xlsm', 'xlsb', 'xltm', 'xlam', 'pptm', 'ppsm', 'potm', 'ppam', 'sldm',
     ];
 
     public function register(): void
@@ -90,12 +90,23 @@ class Uploads implements Module
             return $mimes;
         }
 
-        foreach (array_keys($mimes) as $extensions) {
-            if (array_intersect(explode('|', (string) $extensions), self::RISKY_EXTENSIONS)) {
-                unset($mimes[$extensions]);
+        $filtered = [];
+
+        foreach ($mimes as $extensions => $mime) {
+            $parts = explode('|', (string) $extensions);
+            $safe = array_values(array_filter(
+                $parts,
+                static fn (string $extension): bool => ! in_array(strtolower($extension), self::RISKY_EXTENSIONS, true),
+            ));
+
+            if ($safe === []) {
+                continue;
             }
+
+            $key = count($safe) === count($parts) ? $extensions : implode('|', $safe);
+            $filtered[$key] ??= $mime;
         }
 
-        return $mimes;
+        return $filtered;
     }
 }

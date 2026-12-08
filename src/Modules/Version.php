@@ -9,11 +9,19 @@ use GeneroWP\SecurityHardening\Module;
  */
 class Version implements Module
 {
+    /**
+     * Memoized per-version replacement tokens, keyed by WordPress version.
+     *
+     * @var array<string, string>
+     */
+    protected array $tokens = [];
+
     public function register(): void
     {
         add_filter('the_generator', '__return_empty_string');
         add_filter('script_loader_src', [$this, 'stripVersion']);
         add_filter('style_loader_src', [$this, 'stripVersion']);
+        add_filter('script_module_loader_src', [$this, 'stripVersion']);
 
         // Acorn sends `X-Powered-By: Acorn <version> (Laravel <version>)` on
         // every response it boots for. Inert on a site without Acorn.
@@ -34,7 +42,7 @@ class Version implements Module
      */
     public function stripVersion(mixed $src): mixed
     {
-        if (! is_string($src) || $src === '') {
+        if (! is_string($src) || $src === '' || ! str_contains($src, 'ver=')) {
             return $src;
         }
 
@@ -43,7 +51,8 @@ class Version implements Module
         parse_str((string) parse_url($src, PHP_URL_QUERY), $query);
 
         if (! empty($query['ver']) && $query['ver'] === $wp_version) {
-            $src = add_query_arg('ver', substr(wp_hash($wp_version), 0, 12), $src);
+            $token = $this->tokens[$wp_version] ??= substr(wp_hash($wp_version), 0, 12);
+            $src = add_query_arg('ver', $token, $src);
         }
 
         return $src;

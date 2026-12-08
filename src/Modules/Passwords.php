@@ -25,11 +25,20 @@ class Passwords implements Module
     public const MINIMUM_LENGTH = 12;
 
     /**
-     * Field names the password arrives under, across core and WooCommerce.
+     * Field names the password arrives under, across core and WooCommerce
+     * profile/reset forms.
      *
      * @var string[]
      */
     public const FIELDS = ['pass1', 'password_1'];
+
+    /**
+     * Field names WooCommerce posts on My Account registration and checkout
+     * account creation.
+     *
+     * @var string[]
+     */
+    public const WOOCOMMERCE_REGISTRATION_FIELDS = ['password', 'account_password'];
 
     public function register(): void
     {
@@ -37,14 +46,17 @@ class Passwords implements Module
         add_action('user_profile_update_errors', [$this, 'validateProfileUpdate'], 10, 3);
         add_filter('registration_errors', [$this, 'validateRegistration'], 10, 3);
 
-        // WooCommerce's account-details save fires none of core's three.
-        add_action('woocommerce_save_account_details_errors', [$this, 'validateProfileUpdate'], 10, 2);
+        // WooCommerce's account-details save and registration/checkout flows fire
+        // none of core's three.
+        add_action('woocommerce_save_account_details_errors', [$this, 'validateWooCommerceAccountDetails'], 10, 2);
+        add_filter('woocommerce_registration_errors', [$this, 'validateWooCommerceRegistration'], 10, 3);
 
         // rest_pre_insert_user only transforms data; its caller does not check
         // for WP_Error. Reject before the controller can write anything.
         add_filter('rest_request_before_callbacks', [$this, 'validateRestUser'], 10, 3);
 
         add_action('admin_enqueue_scripts', [$this, 'enqueueHideWeakOptIn']);
+        add_action('login_enqueue_scripts', [$this, 'enqueueLoginHideWeakOptIn']);
     }
 
     /**
@@ -84,6 +96,18 @@ class Passwords implements Module
         return $errors;
     }
 
+    public function validateWooCommerceAccountDetails(mixed $errors, mixed $user = null): void
+    {
+        $this->addErrors($errors, ['password_1']);
+    }
+
+    public function validateWooCommerceRegistration(mixed $errors, mixed $username = null, mixed $email = null): mixed
+    {
+        $this->addErrors($errors, [...self::FIELDS, ...self::WOOCOMMERCE_REGISTRATION_FIELDS]);
+
+        return $errors;
+    }
+
     /**
      * @param  array<string, mixed>  $handler
      * @return mixed WP_Error to refuse the write, the previous response otherwise
@@ -114,45 +138,66 @@ class Passwords implements Module
     }
 
     /**
-     * The submitted password, exactly as typed.
+     * All submitted passwords across the given fields, exactly as typed.
+     *
+     * Every present field is returned rather than stopping at the first one, so
+     * parameter pollution (`pass1=<long>&password_1=<short>`) cannot mask a
+     * short password. Checks `!== ''` rather than `! empty()` so `'0'` is not
+     * silently skipped.
      *
      * Deliberately not sanitised. sanitize_text_field() strips tags and collapses
      * whitespace, so it measures a mangled copy — "<script>abcd1234" is sixteen
      * characters and would be rejected as eight — while the password that
      * actually gets stored is never sanitised.
+     *
+     * @param  string[]  $fields
+     * @return string[]
      */
-    protected function submittedPassword(): ?string
+    protected function submittedPasswords(array $fields = self::FIELDS): array
     {
-        foreach (self::FIELDS as $field) {
-            if (! empty($_POST[$field]) && is_string($_POST[$field])) {
-                return wp_unslash($_POST[$field]);
+        $passwords = [];
+
+        foreach ($fields as $field) {
+            if (isset($_POST[$field]) && is_string($_POST[$field]) && $_POST[$field] !== '') {
+                $passwords[] = wp_unslash($_POST[$field]);
             }
         }
 
-        return null;
+        return $passwords;
     }
 
-    protected function addErrors(mixed $errors): void
+    /**
+     * @param  string[]  $fields
+     */
+    protected function addErrors(mixed $errors, array $fields = self::FIELDS): void
     {
-        $password = $this->submittedPassword();
-
-        if (! $errors instanceof WP_Error || $password === null) {
+        if (! $errors instanceof WP_Error) {
             return;
         }
 
-        $result = $this->validate($password);
+        $passwords = $this->submittedPasswords($fields);
 
-        if (! $result instanceof WP_Error) {
+        if ($passwords === []) {
             return;
         }
 
-        foreach ($result->get_error_codes() as $code) {
-            $errors->add($code, $result->get_error_message($code));
+        foreach ($passwords as $password) {
+            $result = $this->validate($password);
+
+            if (! $result instanceof WP_Error) {
+                continue;
+            }
+
+            foreach ($result->get_error_codes() as $code) {
+                $errors->add($code, $result->get_error_message($code));
+            }
+
+            return;
         }
     }
 
     /**
-     * Hide the "Confirm use of weak password" opt-in.
+     * Hide the "Confirm use of weak password" opt-in on admin user screens.
      *
      * A real file rather than an echoed <script>, so it can carry a nonce under a
      * strict Content-Security-Policy.
@@ -163,6 +208,28 @@ class Passwords implements Module
             return;
         }
 
+        $this->enqueueHideWeakScript();
+    }
+
+    /**
+     * Hide the "Confirm use of weak password" opt-in on wp-login.php's password
+     * reset screen (`?action=rp` / `?action=resetpass`).
+     */
+    public function enqueueLoginHideWeakOptIn(): void
+    {
+        $action = isset($_REQUEST['action']) && is_string($_REQUEST['action'])
+            ? $_REQUEST['action']
+            : '';
+
+        if (! in_array($action, ['rp', 'resetpass'], true)) {
+            return;
+        }
+
+        $this->enqueueHideWeakScript();
+    }
+
+    protected function enqueueHideWeakScript(): void
+    {
         wp_enqueue_script(
             'gds-security-hardening-password',
             plugins_url('assets/hide-weak-password.js', dirname(__DIR__, 2).'/gds-security-hardening.php'),

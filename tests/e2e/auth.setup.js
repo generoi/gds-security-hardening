@@ -12,6 +12,14 @@ setup('authenticate as administrator', async ({ page }) => {
         { stdio: 'ignore' },
     );
 
+    // Polylang sets a 30s pll_activation_redirect transient on first activation
+    // and calls wp_safe_redirect() + exit on admin_init — including WP-CLI's
+    // admin-context `wp plugin` commands — so clear it before toggling plugins.
+    execSync(
+        `npx wp-env run cli wp eval 'delete_transient("pll_activation_redirect");'`,
+        { stdio: 'ignore' },
+    );
+
     // wordfence is activated by the login specs and deactivated again, but an
     // interrupted run can leave it on, and while it is on the block editor's save
     // never completes. Normalise it here so the suite starts from a known state.

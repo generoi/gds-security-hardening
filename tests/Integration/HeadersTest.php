@@ -155,4 +155,21 @@ class HeadersTest extends WP_UnitTestCase
 
         $this->assertTrue($errors->has_errors());
     }
+
+    public function test_rest_headers_hook_runs_before_core_oembed_server(): void
+    {
+        $callbacks = $GLOBALS['wp_filter']['rest_pre_serve_request']->callbacks[0] ?? [];
+        $found = false;
+
+        foreach ($callbacks as $callback) {
+            if (is_array($callback['function'])
+                && $callback['function'][0] instanceof Headers
+                && $callback['function'][1] === 'sendForRest') {
+                $found = true;
+                break;
+            }
+        }
+
+        $this->assertTrue($found, 'Headers::sendForRest() must run at priority 0 before _oembed_rest_pre_serve_request (10).');
+    }
 }
