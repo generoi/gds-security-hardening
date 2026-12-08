@@ -5,7 +5,11 @@
  * this checkbox changes nothing about what the server accepts.
  */
 window.addEventListener('load', function () {
-  if (!document.getElementById('createuser') && !document.getElementById('your-profile')) {
+  if (
+    !document.getElementById('createuser') &&
+    !document.getElementById('your-profile') &&
+    !document.getElementById('resetpassform')
+  ) {
     return;
   }
 

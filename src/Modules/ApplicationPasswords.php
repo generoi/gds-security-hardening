@@ -3,6 +3,7 @@
 namespace GeneroWP\SecurityHardening\Modules;
 
 use GeneroWP\SecurityHardening\Module;
+use WP_Error;
 use WP_User;
 
 class ApplicationPasswords implements Module
@@ -16,6 +17,10 @@ class ApplicationPasswords implements Module
     {
         add_action('load-authorize-application.php', [$this, 'refuseAuthorizationScreen']);
         add_filter('wp_is_application_passwords_available_for_user', [$this, 'availableForUser'], 10, 2);
+        // Priority 95: after core's rest_application_password_check_errors (90),
+        // so disabling application passwords for non-admins does not become an
+        // existence + role oracle on REST Basic Auth responses.
+        add_filter('rest_authentication_errors', [$this, 'genericRestAuthenticationError'], 95);
     }
 
     /**
@@ -87,5 +92,31 @@ class ApplicationPasswords implements Module
         // is_super_admin() is only safe behind is_multisite(): on single site it
         // falls through to $user->has_cap('delete_users') — the pipeline again.
         return is_multisite() && is_super_admin($user->ID);
+    }
+
+    /**
+     * Collapse revealing REST Basic Auth errors into one uniform 401.
+     *
+     * wp_authenticate_application_password() bypasses the `authenticate` filter
+     * and surfaces distinct error codes via `rest_authentication_errors`:
+     * `invalid_username`/`invalid_email` (unknown account),
+     * `application_passwords_disabled_for_user` (existing non-admin account),
+     * and `incorrect_password` (existing account holding manage_options).
+     */
+    public function genericRestAuthenticationError(mixed $result): mixed
+    {
+        if (! $result instanceof WP_Error) {
+            return $result;
+        }
+
+        if (array_intersect(UserEnumeration::REVEALING_REST_CODES, $result->get_error_codes()) === []) {
+            return $result;
+        }
+
+        return new WP_Error(
+            'invalid_credentials',
+            __('Invalid username, email address or password.', 'gds-security-hardening'),
+            ['status' => 401],
+        );
     }
 }

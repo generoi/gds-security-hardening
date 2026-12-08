@@ -15,13 +15,43 @@ class UserEnumeration implements Module
      */
     public const REVEALING_CODES = ['invalid_username', 'invalid_email', 'incorrect_password'];
 
+    /**
+     * REST Basic Auth error codes that reveal whether an account exists or
+     * whether it holds manage_options.
+     *
+     * @var string[]
+     */
+    public const REVEALING_REST_CODES = [
+        ...self::REVEALING_CODES,
+        'application_passwords_disabled_for_user',
+    ];
+
+    /**
+     * Lost-password error codes that answer "does this account exist?".
+     *
+     * @var string[]
+     */
+    public const LOST_PASSWORD_REVEALING_CODES = [
+        'invalid_email',
+        'invalid_username',
+        'invalidcombo',
+        'no_password_reset',
+    ];
+
     public function register(): void
     {
-        add_action('init', [$this, 'maybeDropAuthorQueryVars']);
+        // Priority 20: after AuthorArchives::notFound() at 10, so sites keeping
+        // AuthorArchives return 404 while sites that opt out still block
+        // ?author=<id> without breaking /author/<nicename>/ archives.
+        add_filter('request', [$this, 'dropAuthorQueryVar'], 20);
 
         // Priority 100: after every core authenticator (20 and 30) and after
         // wp_authenticate_spam_check (99).
         add_filter('authenticate', [$this, 'genericAuthenticationError'], 100, 2);
+
+        // Priority 95: after core's rest_application_password_check_errors (90).
+        add_filter('rest_authentication_errors', [$this, 'genericRestAuthenticationError'], 95);
+
         add_action('lost_password', [$this, 'alwaysRedirectLostPassword']);
 
         // rest_api_init rather than init: every post type is registered by then,
@@ -137,6 +167,8 @@ class UserEnumeration implements Module
 
             add_filter("rest_prepare_{$postType}", [$this, 'removeAuthorLink']);
         }
+
+        add_filter('rest_prepare_comment', [$this, 'removeAuthorLink']);
     }
 
     /**
@@ -155,34 +187,30 @@ class UserEnumeration implements Module
     /**
      * Stop ?author=<id> resolving to an author archive.
      *
-     * The narrow arming condition is deliberate — do not widen it to catch
-     * `author_name=` on its own. WP::parse_request() copies rewrite matches into
-     * query_vars from inside its `foreach ($this->public_query_vars ...)` loop,
-     * which runs *after* the query_vars filter. Dropping author_name
-     * unconditionally would therefore break the /author/nicename/ archive route as
-     * well, not just the query-string form.
+     * Runs on `request` against WordPress's parsed query vars rather than
+     * regexing QUERY_STRING on `init`. That catches percent-encoded keys
+     * (`?%61uthor=1`) and POST bodies (`author=1`) alike, avoids false positives
+     * on substrings like `?coauthor=jane`, and leaves `/author/<nicename>/`
+     * (which only sets `author_name`) working for sites that opt out of
+     * AuthorArchives.
      *
-     * Arming only when `author=<id>` is present kills the vector that actually
-     * enumerates — the numeric id core 301-redirects to a URL containing the
-     * username — and leaves author archives working.
+     * Admin list tables and real REST requests (`! empty($queryVars['rest_route'])`)
+     * keep their author filter.
+     *
+     * @param  array<string, mixed>  $queryVars
+     * @return array<string, mixed>
      */
-    public function maybeDropAuthorQueryVars(): void
+    public function dropAuthorQueryVar(array $queryVars): array
     {
-        if (is_admin()) {
-            return;
+        if (is_admin() || ! empty($queryVars['rest_route'])) {
+            return $queryVars;
         }
 
-        $queryString = isset($_SERVER['QUERY_STRING'])
-            ? sanitize_text_field(wp_unslash($_SERVER['QUERY_STRING']))
-            : '';
-
-        if (! preg_match('/author=([0-9]*)/i', $queryString)) {
-            return;
+        if (isset($queryVars['author'])) {
+            unset($queryVars['author'], $queryVars['author_name']);
         }
 
-        add_filter('query_vars', function (array $queryVars): array {
-            return array_values(array_diff($queryVars, ['author', 'author_name']));
-        });
+        return $queryVars;
     }
 
     /**
@@ -243,6 +271,30 @@ class UserEnumeration implements Module
     }
 
     /**
+     * Collapse revealing REST Basic Auth errors into one uniform 401.
+     *
+     * Unlike wp_signon(), the REST API serialises the WP_Error code directly
+     * into the JSON body, so leaving the code intact exposes whether an account
+     * exists and whether it is allowed to use application passwords.
+     */
+    public function genericRestAuthenticationError(mixed $result): mixed
+    {
+        if (! $result instanceof WP_Error) {
+            return $result;
+        }
+
+        if (array_intersect(self::REVEALING_REST_CODES, $result->get_error_codes()) === []) {
+            return $result;
+        }
+
+        return new WP_Error(
+            'invalid_credentials',
+            __('Invalid username, email address or password.', 'gds-security-hardening'),
+            ['status' => 401],
+        );
+    }
+
+    /**
      * Codes that mean "this link is no longer usable", not "no such account".
      *
      * @var string[]
@@ -252,11 +304,16 @@ class UserEnumeration implements Module
     /**
      * Do not reveal whether a username exists through the lost password form.
      *
-     * Only on an actual submission. wp-login.php applies this hook on the plain
-     * GET of the form too, and it populates $errors from $_GET['error'] first —
-     * so a user arriving from an expired reset link
-     * (?action=lostpassword&error=expiredkey) would be redirected straight to
-     * checkemail=confirm and could never reach the form to request a new one.
+     * Only on an actual submission, and only when every error is an account-
+     * revealing code — empty submissions, expired reset links, CAPTCHA failures
+     * and rate-limit errors must still render on the form instead of being
+     * swallowed into checkemail=confirm. When a revealing code accompanies a
+     * non-revealing one (such as a failed CAPTCHA on an unknown email), strip
+     * the revealing code so the rendered error matches an existing account.
+     *
+     * Matches wp-login.php's own redirect handling by passing the raw string
+     * `redirect_to` directly to wp_safe_redirect() (never esc_url_raw()), so
+     * edge-case redirect_to values do not create an existence oracle.
      *
      * exit after redirecting, as core does: without it wp-login.php carries on
      * and renders the whole page body underneath the 302.
@@ -267,15 +324,25 @@ class UserEnumeration implements Module
             return;
         }
 
-        if (array_diff($errors->get_error_codes(), self::LINK_ERRORS) === []) {
+        $codes = $errors->get_error_codes();
+        $nonRevealing = array_diff($codes, self::LOST_PASSWORD_REVEALING_CODES);
+
+        if ($nonRevealing !== []) {
+            foreach (array_intersect($codes, self::LOST_PASSWORD_REVEALING_CODES) as $code) {
+                $errors->remove($code);
+            }
+
             return;
         }
 
-        $redirectTo = ! empty($_REQUEST['redirect_to'])
-            ? esc_url_raw(wp_unslash($_REQUEST['redirect_to']))
-            : 'wp-login.php?checkemail=confirm';
-
-        wp_safe_redirect($redirectTo);
+        wp_safe_redirect($this->lostPasswordRedirectTarget());
         exit;
+    }
+
+    public function lostPasswordRedirectTarget(): string
+    {
+        return ! empty($_REQUEST['redirect_to']) && is_string($_REQUEST['redirect_to'])
+            ? $_REQUEST['redirect_to']
+            : 'wp-login.php?checkemail=confirm';
     }
 }

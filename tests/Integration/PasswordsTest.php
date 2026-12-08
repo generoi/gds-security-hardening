@@ -27,7 +27,8 @@ class PasswordsTest extends WP_UnitTestCase
 
     public function tear_down(): void
     {
-        unset($_POST['pass1'], $_POST['password_1']);
+        unset($_POST['pass1'], $_POST['password_1'], $_POST['password'], $_POST['account_password'], $_REQUEST['action']);
+        wp_dequeue_script('gds-security-hardening-password');
         parent::tear_down();
     }
 
@@ -246,5 +247,62 @@ class PasswordsTest extends WP_UnitTestCase
         do_action('validate_password_reset', $errors, $user);
 
         $this->assertFalse($errors->has_errors());
+    }
+
+    public function test_parameter_pollution_cannot_bypass_minimum_length(): void
+    {
+        $_POST['pass1'] = self::STRONG_PASSWORD;
+        $_POST['password_1'] = 'short';
+
+        $errors = new WP_Error;
+        $this->module->validateReset($errors);
+        $this->assertContains('password_too_short', $errors->get_error_codes());
+
+        $accountErrors = new WP_Error;
+        $this->module->validateWooCommerceAccountDetails($accountErrors);
+        $this->assertContains('password_too_short', $accountErrors->get_error_codes());
+    }
+
+    public function test_zero_password_is_not_skipped_as_empty(): void
+    {
+        $_POST['pass1'] = '0';
+        $errors = new WP_Error;
+
+        $this->module->validateReset($errors);
+
+        $this->assertContains('password_too_short', $errors->get_error_codes());
+    }
+
+    public function test_woocommerce_registration_and_checkout_passwords_are_validated(): void
+    {
+        $_POST['password'] = 'short';
+        $errors = apply_filters('woocommerce_registration_errors', new WP_Error, 'shopper', 'shopper@example.test');
+        $this->assertContains('password_too_short', $errors->get_error_codes());
+
+        unset($_POST['password']);
+        $_POST['account_password'] = 'short';
+        $checkoutErrors = apply_filters('woocommerce_registration_errors', new WP_Error, 'shopper', 'shopper@example.test');
+        $this->assertContains('password_too_short', $checkoutErrors->get_error_codes());
+
+        $_POST['password'] = self::STRONG_PASSWORD;
+        $pollutedErrors = apply_filters('woocommerce_registration_errors', new WP_Error, 'shopper', 'shopper@example.test');
+        $this->assertContains('password_too_short', $pollutedErrors->get_error_codes());
+
+        unset($_POST['account_password']);
+        $validErrors = apply_filters('woocommerce_registration_errors', new WP_Error, 'shopper', 'shopper@example.test');
+        $this->assertFalse($validErrors->has_errors());
+    }
+
+    public function test_hide_weak_password_script_enqueues_on_reset_password_login_actions(): void
+    {
+        $_REQUEST['action'] = 'rp';
+        $this->module->enqueueLoginHideWeakOptIn();
+        $this->assertTrue(wp_script_is('gds-security-hardening-password', 'enqueued'));
+
+        wp_dequeue_script('gds-security-hardening-password');
+
+        $_REQUEST['action'] = 'login';
+        $this->module->enqueueLoginHideWeakOptIn();
+        $this->assertFalse(wp_script_is('gds-security-hardening-password', 'enqueued'));
     }
 }

@@ -3,6 +3,7 @@
 namespace GeneroWP\SecurityHardening\Tests\Integration;
 
 use GeneroWP\SecurityHardening\Modules\UserEnumeration;
+use WP_Error;
 use WP_REST_Request;
 use WP_UnitTestCase;
 
@@ -169,6 +170,69 @@ class UserEnumerationTest extends WP_UnitTestCase
         $this->assertArrayNotHasKey('pagePostAuthor', $data);
         $this->assertArrayNotHasKey('pagePostAuthors', $data);
         $this->assertSame(['pagePostType' => 'post', 'pagePostAuthorID' => 1], $data);
+    }
+
+    public function test_an_anonymous_comment_response_carries_no_author_link_to_embed(): void
+    {
+        $editor = self::factory()->user->create(['role' => 'editor']);
+        $comment = self::factory()->comment->create([
+            'comment_post_ID' => $this->post(),
+            'user_id' => $editor,
+            'comment_approved' => 1,
+        ]);
+
+        wp_set_current_user(0);
+        $anonymous = rest_get_server()->dispatch(new WP_REST_Request('GET', "/wp/v2/comments/{$comment}"));
+        $this->assertArrayNotHasKey('author', $anonymous->get_links());
+
+        wp_set_current_user(self::factory()->user->create(['role' => 'administrator']));
+        $authenticated = rest_get_server()->dispatch(new WP_REST_Request('GET', "/wp/v2/comments/{$comment}"));
+        $this->assertArrayHasKey('author', $authenticated->get_links());
+    }
+
+    public function test_lost_password_preserves_empty_username_and_captcha_errors(): void
+    {
+        $module = new UserEnumeration;
+        $_POST = ['user_login' => ''];
+
+        try {
+            $empty = new WP_Error('empty_username', 'Please enter a username or email address.');
+            $module->alwaysRedirectLostPassword($empty);
+            $this->assertSame(['empty_username'], $empty->get_error_codes());
+
+            $mixed = new WP_Error('invalid_email', 'No account with that email.');
+            $mixed->add('captcha_failed', 'Captcha failed.');
+            $module->alwaysRedirectLostPassword($mixed);
+            $this->assertSame(['captcha_failed'], $mixed->get_error_codes());
+        } finally {
+            $_POST = [];
+        }
+    }
+
+    public function test_lost_password_redirect_target_matches_core_without_esc_url_raw(): void
+    {
+        $module = new UserEnumeration;
+        $previous = $_REQUEST['redirect_to'] ?? null;
+
+        try {
+            $_REQUEST['redirect_to'] = 'foo';
+            $this->assertSame('foo', $module->lostPasswordRedirectTarget());
+
+            $_REQUEST['redirect_to'] = 'javascript:x';
+            $this->assertSame('javascript:x', $module->lostPasswordRedirectTarget());
+
+            $_REQUEST['redirect_to'] = ['not-a-string'];
+            $this->assertSame('wp-login.php?checkemail=confirm', $module->lostPasswordRedirectTarget());
+
+            unset($_REQUEST['redirect_to']);
+            $this->assertSame('wp-login.php?checkemail=confirm', $module->lostPasswordRedirectTarget());
+        } finally {
+            if ($previous === null) {
+                unset($_REQUEST['redirect_to']);
+            } else {
+                $_REQUEST['redirect_to'] = $previous;
+            }
+        }
     }
 
     protected function pageLinks(): array

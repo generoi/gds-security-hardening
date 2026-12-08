@@ -2,6 +2,7 @@
 
 namespace GeneroWP\SecurityHardening\Tests\Integration;
 
+use WP_Error;
 use WP_UnitTestCase;
 
 class ApplicationPasswordsTest extends WP_UnitTestCase
@@ -77,5 +78,36 @@ class ApplicationPasswordsTest extends WP_UnitTestCase
         remove_filter('user_has_cap', $callback, 0);
 
         $this->assertTrue($allowed);
+    }
+
+    public function test_rest_authentication_errors_collapses_revealing_codes_into_one_401(): void
+    {
+        $messages = [];
+
+        foreach ([
+            'invalid_username',
+            'invalid_email',
+            'incorrect_password',
+            'application_passwords_disabled_for_user',
+        ] as $code) {
+            $result = apply_filters(
+                'rest_authentication_errors',
+                new WP_Error($code, "Revealing message for {$code}", ['status' => 501]),
+            );
+
+            $this->assertWPError($result);
+            $this->assertSame('invalid_credentials', $result->get_error_code());
+            $this->assertSame(401, $result->get_error_data()['status']);
+            $messages[] = $result->get_error_message();
+        }
+
+        $this->assertCount(1, array_unique($messages));
+    }
+
+    public function test_rest_authentication_errors_preserves_other_errors(): void
+    {
+        $error = new WP_Error('rest_cookie_invalid_nonce', 'Cookie check failed', ['status' => 403]);
+
+        $this->assertSame($error, apply_filters('rest_authentication_errors', $error));
     }
 }

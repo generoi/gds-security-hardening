@@ -53,14 +53,34 @@ class TwoFactor implements Module
      */
     protected static bool $resolving = false;
 
+    /**
+     * Per-request enrolment cache keyed by user ID.
+     *
+     * @var array<int, bool>
+     */
+    protected array $enrolledCache = [];
+
     public function register(): void
     {
         add_action('admin_init', [$this, 'redirectToEnrolment']);
         add_action('admin_page_access_denied', [$this, 'redirectToEnrolment']);
         add_action('admin_notices', [$this, 'explainTheRestriction']);
-        add_filter('user_has_cap', [$this, 'stripCapabilities'], 0, 4);
-        add_filter('map_meta_cap', [$this, 'stripMetaCapabilities'], 0, 4);
+
+        // PHP_INT_MAX so later plugin callbacks on user_has_cap / map_meta_cap
+        // (such as WooCommerce's priority-10 handlers) cannot re-grant
+        // capabilities after we strip them.
+        add_filter('user_has_cap', [$this, 'stripCapabilities'], PHP_INT_MAX, 4);
+        add_filter('map_meta_cap', [$this, 'stripMetaCapabilities'], PHP_INT_MAX, 4);
+
         add_filter('woocommerce_prevent_admin_access', [$this, 'letEnrolmentPastWooCommerce']);
+
+        add_action('added_user_meta', [$this, 'invalidateEnrollmentCacheOnMeta'], 10, 3);
+        add_action('updated_user_meta', [$this, 'invalidateEnrollmentCacheOnMeta'], 10, 3);
+        add_action('deleted_user_meta', [$this, 'invalidateEnrollmentCacheOnMeta'], 10, 3);
+        add_action('set_user_role', [$this, 'invalidateEnrollmentCache']);
+        add_action('add_user_role', [$this, 'invalidateEnrollmentCache']);
+        add_action('remove_user_role', [$this, 'invalidateEnrollmentCache']);
+        add_action('clean_user_cache', [$this, 'invalidateEnrollmentCache']);
     }
 
     /**
@@ -78,7 +98,11 @@ class TwoFactor implements Module
      */
     public function letEnrolmentPastWooCommerce(bool $prevent): bool
     {
-        return $prevent && $this->isEnrolled();
+        if (! $prevent || ! is_user_logged_in()) {
+            return $prevent;
+        }
+
+        return $this->isEnrolled();
     }
 
     /**
@@ -113,29 +137,53 @@ class TwoFactor implements Module
      */
     public function isEnrolled(): bool
     {
+        if (defined('WP_CLI') && WP_CLI) {
+            return true;
+        }
+
         if (empty($GLOBALS['current_user']) || self::$resolving) {
             return true;
+        }
+
+        $current = $GLOBALS['current_user'];
+
+        if (! $current instanceof WP_User || ! $current->exists()) {
+            return false;
         }
 
         self::$resolving = true;
 
         try {
-            if (! is_user_logged_in()) {
-                return false;
-            }
-
             if (! class_exists(Two_Factor_Core::class)) {
                 return true;
             }
 
-            if (! apply_filters(self::FILTER_REQUIRED, true, wp_get_current_user())) {
+            if (! apply_filters(self::FILTER_REQUIRED, true, $current)) {
                 return true;
             }
 
-            return Two_Factor_Core::is_user_using_two_factor();
+            return $this->enrolledCache[$current->ID] ??= Two_Factor_Core::is_user_using_two_factor($current->ID);
         } finally {
             self::$resolving = false;
         }
+    }
+
+    public function invalidateEnrollmentCacheOnMeta(mixed $metaId, int $objectId, string $metaKey): void
+    {
+        if (str_starts_with($metaKey, '_two_factor_')) {
+            $this->invalidateEnrollmentCache($objectId);
+        }
+    }
+
+    public function invalidateEnrollmentCache(?int $userId = null): void
+    {
+        if ($userId === null) {
+            $this->enrolledCache = [];
+
+            return;
+        }
+
+        unset($this->enrolledCache[$userId]);
     }
 
     /**

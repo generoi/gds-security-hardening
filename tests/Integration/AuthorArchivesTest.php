@@ -68,6 +68,22 @@ class AuthorArchivesTest extends WP_UnitTestCase
         $this->assertSame($vars, (new AuthorArchives)->notFound($vars));
     }
 
+    public function test_empty_or_zero_rest_route_does_not_bypass_author_archive_404(): void
+    {
+        $module = new AuthorArchives;
+
+        $this->assertSame(['error' => '404'], $module->notFound(['rest_route' => '', 'author' => '1']));
+        $this->assertSame(['error' => '404'], $module->notFound(['rest_route' => '0', 'author_name' => 'existing-editor']));
+
+        $author = $this->author();
+
+        $this->go_to(home_url("/?author_name={$author}&rest_route="));
+        $this->assertTrue(is_404());
+
+        $this->go_to(home_url("/?author_name={$author}&rest_route=0"));
+        $this->assertTrue(is_404());
+    }
+
     public function test_other_requests_are_left_alone(): void
     {
         $vars = ['pagename' => 'about'];

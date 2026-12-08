@@ -51,6 +51,25 @@ class HardeningTest extends WP_UnitTestCase
         $this->assertStringContainsString('ver=', $src);
     }
 
+    public function test_script_module_version_token_hides_the_version(): void
+    {
+        global $wp_version;
+
+        $src = apply_filters('script_module_loader_src', "https://example.test/module.js?ver={$wp_version}", 'handle');
+
+        $this->assertStringNotContainsString($wp_version, $src);
+        $this->assertStringContainsString('ver=', $src);
+    }
+
+    public function test_assets_without_wp_version_are_left_alone(): void
+    {
+        $plain = 'https://example.test/style.css';
+        $plugin = 'https://example.test/plugin.js?ver=1.2.3';
+
+        $this->assertSame($plain, apply_filters('style_loader_src', $plain, 'handle'));
+        $this->assertSame($plugin, apply_filters('script_loader_src', $plugin, 'handle'));
+    }
+
     public function test_acorn_does_not_advertise_its_version(): void
     {
         $this->assertFalse(apply_filters('acorn/powered_by', true));
@@ -77,28 +96,33 @@ class HardeningTest extends WP_UnitTestCase
     }
 
     /**
-     * Arming only on `author=<id>` is deliberate: WP::parse_request() copies
-     * rewrite matches into query_vars after the query_vars filter, so dropping
-     * author_name unconditionally breaks /author/nicename/ archives too.
+     * Sites that opt out of AuthorArchives still rely on UserEnumeration to
+     * block `?author=<id>` (including percent-encoded keys and POST bodies)
+     * without breaking `/author/<nicename>/` archives or `?coauthor=`.
      */
     public function test_author_archives_still_work_without_an_author_id_in_the_query(): void
     {
-        $_SERVER['QUERY_STRING'] = '';
-        (new UserEnumeration)->maybeDropAuthorQueryVars();
+        $vars = (new UserEnumeration)->dropAuthorQueryVar(['author_name' => 'editor', 'coauthor' => 'jane']);
 
-        $this->assertContains('author_name', apply_filters('query_vars', ['author', 'author_name']));
+        $this->assertSame(['author_name' => 'editor', 'coauthor' => 'jane'], $vars);
     }
 
     public function test_an_author_id_in_the_query_drops_both_author_vars(): void
     {
-        $_SERVER['QUERY_STRING'] = 'author=1';
-        (new UserEnumeration)->maybeDropAuthorQueryVars();
+        $module = new UserEnumeration;
 
-        $vars = apply_filters('query_vars', ['author', 'author_name', 'p']);
+        $vars = $module->dropAuthorQueryVar(['author' => '1', 'author_name' => 'editor', 'p' => '42']);
 
-        $this->assertNotContains('author', $vars);
-        $this->assertNotContains('author_name', $vars);
-        $this->assertContains('p', $vars);
+        $this->assertArrayNotHasKey('author', $vars);
+        $this->assertArrayNotHasKey('author_name', $vars);
+        $this->assertSame('42', $vars['p']);
+
+        $this->assertArrayNotHasKey('author', $module->dropAuthorQueryVar(['rest_route' => '', 'author' => '1']));
+        $this->assertArrayNotHasKey('author', $module->dropAuthorQueryVar(['rest_route' => '0', 'author' => '1']));
+        $this->assertSame(
+            ['rest_route' => '/wp/v2/posts', 'author' => '1'],
+            $module->dropAuthorQueryVar(['rest_route' => '/wp/v2/posts', 'author' => '1']),
+        );
     }
 
     public function test_the_static_headers_join_the_frontend_header_array(): void
