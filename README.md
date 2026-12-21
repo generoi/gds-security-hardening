@@ -28,6 +28,7 @@ composer require generoi/gds-security-hardening
 | `Roles` | Pins `default_role` |
 | `Version` | Removes the generator tag; replaces `?ver=` with a site-salted token; drops Acorn's `X-Powered-By` |
 | `ContentSecurityPolicy` | Four no-upkeep directives on admin; a full Strict CSP (nonce + `strict-dynamic`) on wp-login.php |
+| `GravityForms` | Drops the inline `onclick` from Gravity Forms' submit, next, previous and save buttons, which a site's nonce CSP blocks; one listener on Gravity Forms' own script makes the same call |
 | `Filesystem` | Stops WordPress rewriting `.htaccess` |
 
 Off by default, opt in with the modules filter:

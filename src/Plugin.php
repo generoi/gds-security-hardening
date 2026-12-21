@@ -8,6 +8,7 @@ use GeneroWP\SecurityHardening\Modules\ContentSecurityPolicy;
 use GeneroWP\SecurityHardening\Modules\Credentials;
 use GeneroWP\SecurityHardening\Modules\Embeds;
 use GeneroWP\SecurityHardening\Modules\Filesystem;
+use GeneroWP\SecurityHardening\Modules\GravityForms;
 use GeneroWP\SecurityHardening\Modules\Headers;
 use GeneroWP\SecurityHardening\Modules\Passwords;
 use GeneroWP\SecurityHardening\Modules\Rest;
@@ -39,6 +40,7 @@ class Plugin
         ApplicationPasswords::class,
         Headers::class,
         ContentSecurityPolicy::class,
+        GravityForms::class,
         Uploads::class,
         UserEnumeration::class,
         AuthorArchives::class,
