@@ -172,6 +172,63 @@ class UserEnumerationTest extends WP_UnitTestCase
         $this->assertSame(['pagePostType' => 'post', 'pagePostAuthorID' => 1], $data);
     }
 
+    public function test_feeds_name_the_site_instead_of_the_author(): void
+    {
+        update_option('blogname', 'Example Site');
+        $post = get_post(self::factory()->post->create([
+            'post_author' => self::factory()->user->create(['display_name' => 'Jane Doe']),
+        ]));
+
+        $this->go_to(get_feed_link());
+        setup_postdata($post);
+        $this->assertTrue(is_feed());
+        $this->assertSame('Example Site', get_the_author());
+
+        $this->go_to(get_permalink($post));
+        setup_postdata($post);
+        $this->assertSame('Jane Doe', get_the_author(), 'Pages keep the author');
+    }
+
+    /**
+     * Yoast SEO is not installed in the test environment either, so these apply
+     * its filters with the values its presenters and schema generators build.
+     */
+    public function test_yoast_prints_no_author_meta_tag(): void
+    {
+        $this->assertSame('', apply_filters('wpseo_meta_author', 'Jane Doe', null));
+    }
+
+    public function test_yoast_slack_data_keeps_the_reading_time_only(): void
+    {
+        $data = apply_filters('wpseo_enhanced_slack_data', [
+            __('Written by', 'wordpress-seo') => 'Jane Doe',
+            __('Est. reading time', 'wordpress-seo') => '2 minutes',
+        ], null);
+
+        $this->assertSame([__('Est. reading time', 'wordpress-seo') => '2 minutes'], $data);
+    }
+
+    public function test_yoast_articles_credit_the_publisher_and_drop_the_author_person(): void
+    {
+        $organization = ['@id' => 'https://example.org/#organization'];
+
+        $article = apply_filters('wpseo_schema_article', [
+            '@type' => 'Article',
+            'author' => ['name' => 'Jane Doe', '@id' => 'https://example.org/#/schema/person/abc'],
+            'publisher' => $organization,
+        ]);
+
+        $this->assertSame($organization, $article['author']);
+        $this->assertFalse(apply_filters('wpseo_schema_needs_author', true));
+
+        $withoutPublisher = apply_filters('wpseo_schema_article', [
+            '@type' => 'Article',
+            'author' => ['name' => 'Jane Doe', '@id' => 'https://example.org/#/schema/person/abc'],
+        ]);
+
+        $this->assertArrayNotHasKey('author', $withoutPublisher);
+    }
+
     public function test_an_anonymous_comment_response_carries_no_author_link_to_embed(): void
     {
         $editor = self::factory()->user->create(['role' => 'editor']);
