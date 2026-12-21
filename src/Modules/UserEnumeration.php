@@ -63,6 +63,13 @@ class UserEnumeration implements Module
 
         // PHP_INT_MAX: after every GTM4WP module that adds to the data layer.
         add_filter('gtm4wp_compile_datalayer', [$this, 'dropDataLayerAuthor'], PHP_INT_MAX);
+
+        add_filter('the_author', [$this, 'feedAuthor']);
+
+        add_filter('wpseo_meta_author', '__return_empty_string');
+        add_filter('wpseo_enhanced_slack_data', [$this, 'dropSlackAuthor']);
+        add_filter('wpseo_schema_article', [$this, 'articleAuthorIsPublisher']);
+        add_filter('wpseo_schema_needs_author', '__return_false');
     }
 
     /**
@@ -130,6 +137,58 @@ class UserEnumeration implements Module
         unset($dataLayer['pagePostAuthor'], $dataLayer['pagePostAuthors']);
 
         return $dataLayer;
+    }
+
+    /**
+     * Core's RSS, RDF and Atom feeds print the_author() as every item's
+     * dc:creator or author name, which hands a list of the accounts that
+     * publish — and their likely logins — to anyone polling /feed/. The site
+     * is the author a feed reader needs.
+     *
+     * the_author() is the only caller in a feed: comment feeds print the
+     * commenter through get_comment_author_rss().
+     */
+    public function feedAuthor(mixed $name): mixed
+    {
+        return is_feed() ? get_bloginfo_rss('name') : $name;
+    }
+
+    /**
+     * Yoast's "Written by" label, shown when a post is shared on Slack and
+     * printed as twitter:label1/twitter:data1 on every post. The reading-time
+     * label beside it stays.
+     *
+     * Keyed by the translated label, so this unsets it under the same
+     * translation Yoast used to add it.
+     *
+     * @param  array<string, string>  $data
+     * @return array<string, string>
+     */
+    public function dropSlackAuthor(array $data): array
+    {
+        unset($data[__('Written by', 'wordpress-seo')]);
+
+        return $data;
+    }
+
+    /**
+     * Yoast names the author in the Article piece and adds a Person piece for
+     * them. Yoast only emits an Article it can give an author, so the author
+     * becomes the publisher (the site's Organization, or the Person the site
+     * represents), and wpseo_schema_needs_author drops the author's Person.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function articleAuthorIsPublisher(array $data): array
+    {
+        if (isset($data['publisher'])) {
+            $data['author'] = $data['publisher'];
+        } else {
+            unset($data['author']);
+        }
+
+        return $data;
     }
 
     /**
