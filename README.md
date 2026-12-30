@@ -231,6 +231,9 @@ the plugin.
 That is why the suite needs `-d memory_limit=1024M`: WooCommerce does not fit in
 the default 128M alongside the test harness.
 
+A site can run the same tests against the versions of WordPress and the plugins
+that it has installed, see `tests/bootstrap-site.php`.
+
 Concretely, these run against the real thing rather than a mock:
 
 - `POST /wp/v2/users` through `rest_do_request()`, because that route reaches
