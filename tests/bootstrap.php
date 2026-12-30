@@ -8,7 +8,10 @@
  * safe to make at a given point, which callers reach a filter. None of that is
  * observable against mocks, so the suite boots WordPress.
  */
-$autoload = dirname(__DIR__).'/vendor/autoload.php';
+// bootstrap-site.php points these to a site's own.
+$vendor ??= dirname(__DIR__).'/vendor';
+$plugins ??= null;
+$autoload = $vendor.'/autoload.php';
 
 if (! file_exists($autoload)) {
     exit("Run `composer install` first.\n");
@@ -16,11 +19,11 @@ if (! file_exists($autoload)) {
 
 require_once $autoload;
 
-$wpPhpunit = getenv('WP_PHPUNIT__DIR') ?: dirname(__DIR__).'/vendor/wp-phpunit/wp-phpunit';
+$wpPhpunit = getenv('WP_PHPUNIT__DIR') ?: $vendor.'/wp-phpunit/wp-phpunit';
 
 require_once $wpPhpunit.'/includes/functions.php';
 
-tests_add_filter('muplugins_loaded', function (): void {
+tests_add_filter('muplugins_loaded', function () use ($plugins): void {
     /*
      * Real plugins, not doubles.
      *
@@ -33,7 +36,7 @@ tests_add_filter('muplugins_loaded', function (): void {
      * sibling of that rather than the parent. Skipped when absent so the suite
      * still runs against a bare WordPress.
      */
-    $plugins = defined('WP_PLUGIN_DIR') ? WP_PLUGIN_DIR : dirname(__DIR__, 3).'/plugins';
+    $plugins ??= defined('WP_PLUGIN_DIR') ? WP_PLUGIN_DIR : dirname(__DIR__, 3).'/plugins';
 
     foreach ([
         '/woocommerce.10.9.4/woocommerce.php',
@@ -47,6 +50,6 @@ tests_add_filter('muplugins_loaded', function (): void {
     }
 
     require dirname(__DIR__).'/gds-security-hardening.php';
-});
+}, 0); // Before 10, where the package boots its modules.
 
 require $wpPhpunit.'/includes/bootstrap.php';
